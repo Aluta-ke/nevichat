@@ -1,20 +1,9 @@
 import sharp from 'sharp';
 import { createCanvas, loadImage } from '@napi-rs/canvas';
-import { writeFileSync } from 'fs';
-
-const LOGO_FILES = [
-  'denichat-logo.webp',
-  'assets/denichat-logo-CnMczFfq.webp',
-];
-
-const FAVICON_FILES = [
-  'favicon-48.png',
-  'favicon-192.png',
-  'favicon-512.png',
-];
+import { writeFileSync, copyFileSync } from 'fs';
 
 function isOrange(r, g, b) {
-  return r > 180 && g > 50 && g < 170 && b < 120;
+  return r > 180 && g > 50 && g < 170 && b < 90;
 }
 
 function isWhite(r, g, b) {
@@ -22,23 +11,14 @@ function isWhite(r, g, b) {
 }
 
 function isDarkTextPixel(r, g, b) {
-  return r < 130 && g < 130 && b < 130;
+  return r < 70 && g < 70 && b < 70;
 }
 
-function sampleBackground(data, width, x, y) {
-  for (const offset of [22, 20, 18, 24, 16, 26]) {
-    const sy = y - offset;
-    if (sy < 0) continue;
-    const i = (sy * width + x) * 4;
-    const r = data[i];
-    const g = data[i + 1];
-    const b = data[i + 2];
-    if (g > 130 && r < 160 && !isWhite(r, g, b)) return [r, g, b];
-  }
-  return [85, 219, 123];
+function isBadgeGreen(r, g, b) {
+  return g > 100 && g >= r - 10 && b > 70 && b < 220 && r < 180 && !isOrange(r, g, b);
 }
 
-async function updateLogo(inputFile, outputFile) {
+async function updateLogoPng(inputFile) {
   const pngBuffer = await sharp(inputFile).png().toBuffer();
   const image = await loadImage(pngBuffer);
   const canvas = createCanvas(image.width, image.height);
@@ -46,59 +26,124 @@ async function updateLogo(inputFile, outputFile) {
   ctx.drawImage(image, 0, 0);
 
   const imageData = ctx.getImageData(0, 0, image.width, image.height);
-  const { data, width } = imageData;
+  const { data, width, height } = imageData;
 
-  const erase = () => {
-    for (let y = 516; y <= 552; y++) {
-      for (let x = 378; x <= 558; x++) {
-        const i = (y * width + x) * 4;
-        const r = data[i];
-        const g = data[i + 1];
-        const b = data[i + 2];
-
-        if (isOrange(r, g, b) || isWhite(r, g, b) || !isDarkTextPixel(r, g, b)) {
-          continue;
-        }
-
-        const [br, bg, bb] = sampleBackground(data, width, x, y);
-        data[i] = br;
-        data[i + 1] = bg;
-        data[i + 2] = bb;
-        data[i + 3] = 255;
+  let ominx = width;
+  let omaxx = 0;
+  let ominy = height;
+  let omaxy = 0;
+  let orangeCount = 0;
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const i = (y * width + x) * 4;
+      if (isOrange(data[i], data[i + 1], data[i + 2])) {
+        orangeCount += 1;
+        if (x < ominx) ominx = x;
+        if (x > omaxx) omaxx = x;
+        if (y < ominy) ominy = y;
+        if (y > omaxy) omaxy = y;
       }
     }
-  };
+  }
+  if (orangeCount < 50) {
+    throw new Error(`Could not find .Site text in ${inputFile}`);
+  }
 
-  erase();
-  erase();
+  const bandTop = Math.max(0, ominy - 10);
+  const bandBot = Math.min(height - 1, omaxy + 10);
+  const darkRight = Math.max(0, ominx + 2);
+
+  let dminx = width;
+  let dmaxx = 0;
+  let dminy = height;
+  let dmaxy = 0;
+  let darkCount = 0;
+  for (let y = bandTop; y <= bandBot; y++) {
+    for (let x = 0; x < darkRight; x++) {
+      const i = (y * width + x) * 4;
+      const r = data[i];
+      const g = data[i + 1];
+      const b = data[i + 2];
+      if (isOrange(r, g, b) || isWhite(r, g, b)) continue;
+      if (isDarkTextPixel(r, g, b)) {
+        darkCount += 1;
+        if (x < dminx) dminx = x;
+        if (x > dmaxx) dmaxx = x;
+        if (y < dminy) dminy = y;
+        if (y > dmaxy) dmaxy = y;
+      }
+    }
+  }
+  if (darkCount < 50) {
+    throw new Error(`Could not find brand text in ${inputFile}`);
+  }
+
+  const padX = 2;
+  const padY = 3;
+  const eraseLeft = Math.max(0, dminx - padX);
+  const eraseRight = Math.min(width - 1, dmaxx + padX);
+  const eraseTop = Math.max(0, dminy - padY);
+  const eraseBot = Math.min(height - 1, dmaxy + padY);
+  const aboveY = Math.max(0, dminy - 5);
+  const colAbove = new Array(width);
+  for (let x = eraseLeft; x <= eraseRight; x++) {
+    const ia = (aboveY * width + x) * 4;
+    const above = [data[ia], data[ia + 1], data[ia + 2]];
+    colAbove[x] = isBadgeGreen(above[0], above[1], above[2]) ? above : null;
+  }
+  for (let y = eraseTop; y <= eraseBot; y++) {
+    for (let x = eraseLeft; x <= eraseRight; x++) {
+      const i = (y * width + x) * 4;
+      if (isOrange(data[i], data[i + 1], data[i + 2])) continue;
+      const a = colAbove[x];
+      if (!a) continue;
+      data[i] = a[0];
+      data[i + 1] = a[1];
+      data[i + 2] = a[2];
+      data[i + 3] = 255;
+    }
+  }
 
   ctx.putImageData(imageData, 0, 0);
 
-  ctx.font = 'bold 94px Arial, Helvetica, sans-serif';
-  ctx.fillStyle = '#000000';
-  ctx.textBaseline = 'middle';
-  ctx.textAlign = 'left';
-  ctx.fillText('FlitChat', 384, 536);
+  const boxH = dmaxy - dminy + 1;
+  const boxW = dmaxx - dminx + 1;
+  let fontSize = Math.round(boxH * 0.86);
+  ctx.fillStyle = '#111111';
+  ctx.textAlign = 'right';
+  ctx.textBaseline = 'alphabetic';
+  let metrics;
+  do {
+    ctx.font = `bold ${fontSize}px Arial, Helvetica, sans-serif`;
+    metrics = ctx.measureText('NeviChat');
+    if (metrics.width <= boxW * 1.02) break;
+    fontSize -= 1;
+  } while (fontSize > 12);
+
+  const baseline = dmaxy - Math.max(1, Math.round(boxH * 0.08));
+  ctx.fillText('NeviChat', dmaxx, baseline);
 
   const output = canvas.toBuffer('image/png');
-  const webp = await sharp(output).webp({ quality: 92 }).toBuffer();
-  writeFileSync(outputFile, webp);
-  console.log(`Wrote ${outputFile}`);
+  console.log(
+    `Updated ${inputFile} ${width}x${height} orange=${ominx},${ominy}-${omaxx},${omaxy} dark=${dminx},${dminy}-${dmaxx},${dmaxy} font=${fontSize}`
+  );
+  return output;
 }
 
-const sourceLogo = 'denichat-logo-source.webp';
-await sharp('https://denichat.site/denichat-logo.webp').toFile(sourceLogo).catch(async () => {
-  writeFileSync(sourceLogo, await sharp('denichat-logo.webp').toBuffer());
-});
+const logoPng = await updateLogoPng('denichat-logo.webp');
+const logoWebp = await sharp(logoPng).webp({ quality: 92 }).toBuffer();
+writeFileSync('denichat-logo.webp', logoWebp);
+copyFileSync('denichat-logo.webp', 'assets/denichat-logo-CnMczFfq.webp');
+console.log('Wrote denichat-logo.webp and assets/denichat-logo-CnMczFfq.webp');
 
-for (const file of LOGO_FILES) {
-  await updateLogo(sourceLogo, `${file}.new`);
+const favPng = await updateLogoPng('favicon-512.png');
+writeFileSync('favicon-512.png', favPng);
+for (const [file, size] of [
+  ['favicon-192.png', 192],
+  ['favicon-48.png', 48],
+]) {
+  writeFileSync(file, await sharp(favPng).resize(size, size).png().toBuffer());
+  console.log(`Wrote ${file}`);
 }
-
-const masterPng = await sharp('denichat-logo.webp.new').png().toBuffer();
-for (const favicon of FAVICON_FILES) {
-  const size = Number(favicon.match(/(\d+)/)[1]);
-  const out = await sharp(masterPng).resize(size, size).png().toBuffer();
-  writeFileSync(`${favicon}.new`, out);
-  console.log(`Wrote ${favicon}.new`);
-}
+writeFileSync('favicon.ico', await sharp(favPng).resize(48, 48).png().toBuffer());
+console.log('Wrote favicon.ico');

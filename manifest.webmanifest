@@ -1,7 +1,7 @@
 {
-  "name": "FlitChat Site",
-  "short_name": "FlitChat",
-  "description": "FlitChat App — Get paid to chat with foreigners. Install the FlitChat Site App for fast access.",
+  "name": "NeviChat Site",
+  "short_name": "NeviChat",
+  "description": "NeviChat App — Get paid to chat with foreigners. Install the NeviChat Site App for fast access.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
